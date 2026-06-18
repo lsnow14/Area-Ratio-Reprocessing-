@@ -1,0 +1,733 @@
+""" Area ratio post-processing"""
+# this script takes raw data files from the reader 
+
+# ------------------------------Imports--------------------------------------
+
+# Import the necessary libraries
+import subprocess
+import sys
+import os
+
+#check if required 3rd party packages are installed...install if not
+def install_packages(): 
+    required = ["tkinter", "tkfilebrowser", "pandas", "numpy", "matplotlib", "scipy", "os", "openpyxl", "win32api", "win32com.client"]
+    for package in required:
+        try:
+            __import__(package)
+        except ImportError:
+            subprocess.check_call([sys.executable, "-m", "pip", "install", package])
+
+install_packages()
+
+import tkinter as tk
+from tkinter import filedialog, messagebox
+import tkfilebrowser as tkf # using this instead of tkinter bc it allows for opening of multiple files and folders 
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy import signal
+import os
+import csv
+import openpyxl
+import win32api
+import win32com.client
+#from win32com.client import pywin32
+#import pywin32
+from openpyxl import Workbook, load_workbook
+
+#------------------------------Functions------------------------------------
+
+def select_raw_data_files():
+    try:
+        # Open file explorer and allow user to select files ending with the term 'rawData'
+        file_paths = tkf.askopenfilenames(
+            title="Select raw data files",
+            filetypes=[("CSV Files", "*rawData.csv")]
+        )
+        if file_paths:  # If files were selected
+            print(f"Selected files: {file_paths}")
+            messagebox.showinfo("Files Selected", f"You selected:\n{file_paths}")
+            return file_paths
+        else:
+            print("No files selected.")
+    except Exception as e:
+        messagebox.showerror("Error", f"An error occurred: {e}")
+
+
+def read_raw_data_to_df(file_path): 
+    try:
+        # Read CSV into DataFrame
+        df = pd.read_csv(file_path, skiprows=[0,1,2]) # skips first 3 rows that contain model number ect.
+        print(f"Successfully loaded CSV: {file_path}")
+        #print(df.head())  # Show first 5 rows
+        return df
+    except pd.errors.EmptyDataError:
+        messagebox.showerror("Error", "The selected CSV file is empty.")
+    except pd.errors.ParserError:
+        messagebox.showerror("Error", "The selected file is not a valid CSV.")
+    except Exception as e:
+        messagebox.showerror("Error", f"An unexpected error occurred:\n{e}")
+
+    return None
+
+'''
+def compute_area_ratio(freq, imag):
+    """Compute area/error ratio metric from frequency and imaginary data."""
+    freq     = np.asarray(freq)
+    imag     = np.asarray(imag)
+    imag_abs = np.abs(imag)
+    if imag_abs.size == 0:
+        return np.nan
+
+    peak    = int(np.argmax(imag_abs))
+    max_val = np.max(imag_abs)
+    if max_val == 0:
+        return np.nan
+
+    imag_n = imag_abs / max_val
+    start  = max(0, peak - 3)
+    end    = min(len(freq), peak + 4)
+    inner  = np.trapezoid(imag_n[start:end], freq[start:end])
+    outer  = np.trapezoid(imag_n, freq)
+
+    return { 
+        "resonant_frequency": freq[peak] if peak < len(freq) else np.nan,
+        "area_ratio": inner / outer if outer > 0 else np.nan,
+        "peak_magnitude": max_val
+        }   
+    # want to return peak (RF), area ratio, and peak magnitude 
+'''
+'''
+def compute_area_ratio_cpp_equivalent(freq, imag):
+
+    freq = np.asarray(freq)
+    imag = np.asarray(imag)
+
+    imag_abs = np.abs(imag)
+
+    peak = np.argmax(imag_abs)
+    max_val = np.max(imag_abs)
+
+    if max_val == 0:
+        return 0
+
+    imag_n = imag_abs / max_val
+
+    outer = np.trapezoid(imag_n, freq)
+
+    start = max(0, peak - 3)
+    end = min(len(freq) - 2, peak + 3)
+
+    inner = 0.0
+
+    for i in range(start, end + 1):
+
+        y1 = imag_n[i]
+        y2 = imag_n[i + 1]
+
+        dx = freq[i + 1] - freq[i]
+
+        inner += 0.5 * (y1 + y2) * dx
+
+    if outer <= 0:
+        return 0
+
+    ratio = inner / outer
+
+    scaled = min(ratio * 1e5, 65535)
+
+    return int(scaled + 0.5)
+'''
+
+import math
+
+'''
+def compute_area_ratio_cpp_equivalent(freq, imag):
+    scanPoints = 51
+    freq = np.asarray(freq)
+    imag = np.asarray(imag)
+
+    # 1. Find peak index of |imaginary data|
+    peak = 0
+    maxVal = 0.0
+
+    for i in range(scanPoints):
+        absVal = math.fabs(imag[i])
+
+        if absVal > maxVal:
+            maxVal = absVal
+            peak = i
+
+    if maxVal == 0.0:
+        return 0
+
+    # 2. Compute outer area
+    outer = 0.0
+
+    for i in range(scanPoints - 1):
+
+        y1 = math.fabs(imag[i]) / maxVal
+        y2 = math.fabs(imag[i + 1]) / maxVal
+
+        dx = freq[i + 1] - freq[i]
+
+        outer += 0.5 * (y1 + y2) * dx
+
+    if outer <= 0.0:
+        return 0
+
+    # 3. Compute inner area (peak ±3)
+    start = peak - 3
+
+    if start < 0:
+        start = 0
+
+    end = peak + 3
+
+    if end >= scanPoints - 1:
+        end = scanPoints - 2
+
+    inner = 0.0
+
+    for i in range(start, end + 1):
+
+        y1 = math.fabs(imag[i]) / maxVal
+        y2 = math.fabs(imag[i + 1]) / maxVal
+
+        dx = freq[i + 1] - freq[i]
+
+        inner += 0.5 * (y1 + y2) * dx
+
+    # 4. Ratio
+    ratio = inner / outer
+
+    #print("Area Ratio:", format(ratio, ".6f"))
+
+    if ratio < 0.0:
+        ratio = 0.0
+
+    # 5. Scale for BLE (1e5)
+    scaled = ratio * 1e5
+
+    if scaled > 65535.0:
+        scaled = 65535.0  # clamp to uint16_t max
+
+    # round properly
+    return int(scaled + 0.5)
+'''
+
+def compute_area_ratio_cpp_equivalent(freq, imag, scanPoints=51):
+    freq = np.asarray(freq, dtype=np.float64)
+    imag = np.asarray(imag, dtype=np.float64)
+
+    if scanPoints < 7:
+        return 0
+
+    # 1. Find peak index of |imag|
+    peak = 0
+    maxVal = 0.0
+    for i in range(scanPoints):
+        absVal = math.fabs(imag[i])
+        if absVal > maxVal:
+            maxVal = absVal
+            peak = i
+
+    if maxVal == 0.0:
+        return 0
+
+    # 2. Outer area — 50 trapezoids
+    outer = 0.0
+    for i in range(scanPoints - 1):
+        y1 = math.fabs(imag[i]) / maxVal
+        y2 = math.fabs(imag[i + 1]) / maxVal
+        dx = freq[i + 1] - freq[i]
+        outer += 0.5 * (y1 + y2) * dx
+
+    if outer <= 0.0:
+        return 0
+
+    # 3. Inner area — peak ±3, loop index i in [start, end] inclusive
+    #    each iteration uses points i and i+1, so 7 trapezoids (points peak-3..peak+4)
+    start = peak - 3
+    if start < 0:
+        start = 0
+    end = peak + 3
+    if end >= scanPoints - 1:   # clamp: end+1 must be a valid index
+        end = scanPoints - 2
+
+    inner = 0.0
+    for i in range(start, end + 1):
+        y1 = math.fabs(imag[i]) / maxVal
+        y2 = math.fabs(imag[i + 1]) / maxVal
+        dx = freq[i + 1] - freq[i]
+        inner += 0.5 * (y1 + y2) * dx
+
+    # 4. Ratio
+    ratio = inner / outer
+    if ratio < 0.0:
+        ratio = 0.0
+
+    # 5. Scale and return as uint16
+    '''
+    scaled = ratio * 1e5
+    if scaled > 65535.0:
+        scaled = 65535.0
+
+    return int(scaled + 0.5)
+    '''
+    return ratio
+
+def compute_area_ratio(freq, imag):
+    imag_abs = np.abs(imag)
+    peak = np.argmax(imag_abs)
+ 
+    imag_n = imag_abs / np.max(imag_abs)
+ 
+    inner = np.trapezoid(
+        imag_n[max(0, peak - 3): peak + 4],
+        freq[max(0, peak - 3): peak + 4]
+  
+    )
+ 
+    outer = np.trapezoid(imag_n, freq)
+ 
+    return inner / outer if outer > 0 else np.nan
+
+def compute_area_ratio_7trap(freq, imag):
+    imag_abs = np.abs(imag)
+    peak = np.argmax(imag_abs)
+ 
+    imag_n = imag_abs / np.max(imag_abs)
+ 
+    #python slicing is exclusive of the end index, so to include peak+3 we need to use peak+4 as the end index
+    #so peak +5 will produce 7 trapeziums instead of 6, which is what the cpp code does. This is because the cpp code includes the point at peak+3 in the inner area calculation, while the python code with peak+4 as the end index would exclude it.
+    inner = np.trapezoid(
+        imag_n[max(0, peak - 3): peak + 5],
+        freq[max(0, peak - 3): peak + 5]
+  
+    )
+ 
+    outer = np.trapezoid(imag_n, freq)
+ 
+    return inner / outer if outer > 0 else np.nan
+
+def find_nearest_index(arr, value):
+    arr = np.asarray(arr)
+    if arr.size == 0:
+        return None
+    return int(np.argmin(np.abs(arr - value)))
+
+
+def compute_fixed_rf_area_ratio(freq, imag, set_RF):
+    """Compute area/error ratio metric from frequency and imaginary data using fixed RF."""
+    freq     = np.asarray(freq)
+    imag     = np.asarray(imag)
+    imag_abs = np.abs(imag)
+    if imag_abs.size == 0:
+        return np.nan
+
+    max_val = np.max(imag_abs)
+    if max_val == 0:
+        return np.nan
+    # find index of set_RF in freq array
+    set_RF_index = find_nearest_index(freq, set_RF)
+    if set_RF_index is None:
+        return np.nan
+    
+
+    imag_n = imag_abs / max_val
+    start  = max(0, set_RF_index - 3)
+    end    = min(len(freq), set_RF_index + 4)
+    inner  = np.trapezoid(imag_n[start:end], freq[start:end])
+    outer  = np.trapezoid(imag_n, freq)
+
+    return inner / outer if outer > 0 else np.nan
+
+def compute_fixed_rf_area_ratio_7trap(freq, imag, set_RF):
+    """Compute area/error ratio metric from frequency and imaginary data using fixed RF."""
+    freq     = np.asarray(freq)
+    imag     = np.asarray(imag)
+    imag_abs = np.abs(imag)
+    if imag_abs.size == 0:
+        return np.nan
+
+    max_val = np.max(imag_abs)
+    if max_val == 0:
+        return np.nan
+    # find index of set_RF in freq array
+    set_RF_index = find_nearest_index(freq, set_RF)
+    if set_RF_index is None:
+        return np.nan
+    
+
+    imag_n = imag_abs / max_val
+    start  = max(0, set_RF_index - 3)
+    end    = min(len(freq), set_RF_index + 5)
+    inner  = np.trapezoid(imag_n[start:end], freq[start:end])
+    outer  = np.trapezoid(imag_n, freq)
+
+    return inner / outer if outer > 0 else np.nan
+
+def compute_resonant_frequency(freq, imag):
+    """Compute resonant frequency from frequency and imaginary data."""
+    freq     = np.asarray(freq)
+    imag     = np.asarray(imag)
+    imag_abs = np.abs(imag)
+    if imag_abs.size == 0:
+        return np.nan
+
+    peak    = int(np.argmax(imag_abs))
+    return freq[peak] if peak < len(freq) else np.nan
+
+def select_save_folder():
+    try: 
+        folder_path = tkf.askopendirname(
+            title = 'Select folder to save results'
+        )
+        if folder_path:
+            print (f"Selected folder: {folder_path}")
+            return folder_path
+        else: 
+            print("No folder selected")
+    except Exception as e:
+        messagebox.showerror("Error", f"An error occurred: {e}")
+
+
+def savitzky_golay_5(data, i, scan_points):
+    if i < 2 or i > scan_points - 3:
+        return data[i]
+
+    val = (
+        -3.0 * data[i - 2]
+        + 12.0 * data[i - 1]
+        + 17.0 * data[i]
+        + 12.0 * data[i + 1]
+        - 3.0 * data[i + 2]
+    ) / 35.0
+
+    return float(val)
+
+
+def compute_area_ratio_smoothing_6trap(freq, imag):
+    scan_points = len(imag)
+    imag = np.asarray(imag, dtype=np.float64)
+    imag = np.abs(imag)
+    smoothed_imag = np.zeros(scan_points)
+    
+    for i in range(scan_points):
+        smoothed_imag[i] = savitzky_golay_5(imag, i, scan_points)
+
+
+    peak = np.argmax(smoothed_imag)
+ 
+    imag_n = smoothed_imag / np.max(smoothed_imag)
+ 
+    inner = np.trapezoid(
+        imag_n[max(0, peak - 3): peak + 4],
+        freq[max(0, peak - 3): peak + 4]
+  
+    )
+ 
+    outer = np.trapezoid(imag_n, freq)
+ 
+    return inner / outer if outer > 0 else np.nan
+   
+
+
+
+
+def save_to_excel(save_folder_path, excel_file,
+                  sensor_number,
+                  raw_data_filename,
+                  QF,
+                  AR,
+                  set_RF_AR,
+                  PM,
+                  RF,
+                  scan_index,
+                  index_i, 
+                  scans
+                  ):
+
+    import os
+    from openpyxl import Workbook, load_workbook
+
+    excel_path = os.path.join(save_folder_path, excel_file)
+
+    # -----------------------------
+    # CREATE OR LOAD WORKBOOK (SAFE)
+    # -----------------------------
+    if os.path.exists(excel_path):
+        try:
+            wb = load_workbook(excel_path)
+        except Exception:
+            # corrupted or not real xlsx → recreate
+            os.remove(excel_path)
+            wb = Workbook()
+            wb.remove(wb.active)
+    else:
+        wb = Workbook()
+        wb.remove(wb.active)
+
+    # -----------------------------
+    # PROCESSED DATA SHEET
+    # -----------------------------
+    if "Processed Data" in wb.sheetnames:
+        ws_proc = wb["Processed Data"]
+    else:
+        ws_proc = wb.create_sheet("Processed Data")
+
+    # check that headers exist
+    if ws_proc.max_row == 1 and all(cell.value is None for cell in ws_proc[1]):
+        ws_proc.delete_rows(1)
+        ws_proc.append([
+            "Index",
+            "Sensor Number", "Reader Filename", 
+            "Scan Number",
+            "Area Ratio", "QF",
+            "Fixed RF Area Ratio", "PM", "RF"
+        ])
+
+    # -----------------------------
+    # WRITE PROCESSED DATA
+    # -----------------------------
+    for i_row in range(scans):
+        ws_proc.append([
+            index_i,
+            sensor_number,
+            raw_data_filename,
+            scan_index[i_row],
+            AR[i_row],
+            QF[i_row],
+            set_RF_AR[i_row],
+            PM[i_row],
+            RF[i_row]
+        ])
+
+    # -----------------------------
+    # SAVE
+    # -----------------------------
+    wb.save(excel_path)
+
+
+
+# ------------------------------Main Program--------------------------------
+
+root = tk.Tk()
+root.withdraw() # hide the root window since we only want to use the file dialog
+
+raw_data_filepaths = select_raw_data_files()
+save_folder_path = select_save_folder()
+raw_data_filenames = len(raw_data_filepaths) * [None] # initialize list of raw data filenames to be same length as filepaths
+sensor_numbers = len(raw_data_filepaths) * [None] # initialize list of sensor numbers to be same length as filepaths
+for i in range(len(raw_data_filepaths)):
+    raw_data_filenames[i] = os.path.basename(raw_data_filepaths[i]) # extract just the filename from the full path for use in naming the output files later
+    sensor_numbers[i] = raw_data_filenames[i][:4] # first 4 characters of raw data filename
+
+
+if len(set(sensor_numbers)) == 1:
+    processed_filename = f"{sensor_numbers[0]}_Processed_AR_Data.xlsx"
+else:
+    processed_filename = f"{sensor_numbers[0]}_to_{sensor_numbers[-1]}_Processed_AR_Data.xlsx"
+
+for i in range (len(raw_data_filepaths)):
+    raw_data_df = read_raw_data_to_df(raw_data_filepaths[i])
+    if raw_data_df is not None:
+        allFreq = raw_data_df['Frequency (MHz)']
+        allImag = raw_data_df['Imaginary']
+        # j will be index_i
+        # pull RF from first scan (first 51 rows) and save as set_RF, then use that to compute set_RF_AR
+        first_scan_freq = np.array(allFreq[:51])
+        first_scan_imag = np.array(allImag[:51])
+        set_RF = compute_resonant_frequency(first_scan_freq, first_scan_imag)
+        print(f"Set RF for {sensor_numbers[i]}: {set_RF} MHz")
+        # pull first 51 rows of freq and imag, compute AR, then pull next 51 rows, etc. until end of file
+        scans = int(len(allFreq)/51) # debug see if this is a whole number or if len(allFreq)/51 works instead 
+        calc_AR = scans * [None] # initialize list of AR values to be same length as number of scans
+        set_RF_AR = scans * [None] # initialize list of set_RF_AR values to be same length as number of scans
+        scan_index = scans * [None] # initialize list of scan indices to be same length as number of scans
+        AR_vals = scans * [None] # initialize list of AR values to be same length as number of scans
+        AR_vals_cpp_equivalent = scans * [None] # initialize list of AR values to be same length as number of scans
+        AR_vals_7trap = scans * [None] # initialize list of AR values to be same length as number of scans\
+        AR_vals_fixed_rf_7trap = scans * [None] # initialize list of AR values to be same length as number of scans
+        AR_vals_smoothing_6trap = scans * [None] # initialize list of AR values to be same length as number of scans
+        for k in range (scans):
+            scan_index[k] = k
+            start = k * 51
+            end = start + 51
+            freq = allFreq[start:end]
+            imag = allImag[start:end]
+            imag = np.absolute(imag) # in 2401 of reader code the input is abs (could check readerReceiver)
+
+            #ie.
+            '''
+                np.void SubtractBaseline()
+                {
+                    for (int i = 0; i < scanPoints; i++)
+                    {
+                    double diff = (double)baselineImaginary[i] - (double)scanImaginary[i];
+                    magnitude[i] = (float)fabs(diff);
+                    }
+              }
+            '''
+
+            # plot raw scan - looks good
+            '''
+            plt.figure()
+            plt.plot(freq, imag)
+            plt.title(f"Raw Imaginary Scan {k} for {sensor_numbers[i]}")
+            plt.xlabel("Frequency (MHz)")
+            plt.ylabel("Imaginary")
+            plt.grid()
+            plt.show()
+            '''
+            AR_vals[k] = compute_area_ratio(freq, imag)
+            AR_vals_cpp_equivalent[k] = compute_area_ratio_cpp_equivalent(freq, imag)
+            AR_vals_7trap[k] = compute_area_ratio_7trap(freq, imag)
+            AR_vals_fixed_rf_7trap[k] = compute_fixed_rf_area_ratio_7trap(freq, imag, set_RF)
+            set_RF_AR[k] = compute_fixed_rf_area_ratio(freq, imag, set_RF)
+            AR_vals_smoothing_6trap[k] = compute_area_ratio_smoothing_6trap(freq, imag)
+        '''    
+        # extract PM and RF values from calc_AR dicts
+        AR_values = [x["area_ratio"] for x in calc_AR]
+        PM_values = [x["peak_magnitude"] for x in calc_AR]
+        RF_values = [x["resonant_frequency"] for x in calc_AR]    
+        save_to_excel(
+            save_folder_path=save_folder_path,
+            excel_file=processed_filename,
+            sensor_number=sensor_numbers[i],
+            raw_data_filename=raw_data_filenames[i],
+            QF=np.nan, # placeholder for now until we have a way to compute QF
+            AR=AR_values,
+            set_RF_AR=set_RF_AR,
+            PM= PM_values,
+            RF= RF_values,
+            scan_index= scan_index,
+            index_i=i,
+            scans = scans
+            )
+        '''
+          
+        # extract AR values from dicts
+        '''
+        #plot them on subplots to compare how they look vs scan number
+        plt.figure()
+        plt.subplot(3,1,1)
+        plt.plot(range(scans), AR_vals[:scans], marker='o')
+        plt.title(f"Area Ratio python 6-trap")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+
+
+        plt.subplot(3,1,2)
+        plt.plot(range(scans), AR_vals_7trap[:scans], marker='o')
+        plt.title(f"Area Ratio python 7-trap")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+
+       
+    
+        #plot set_RF_AR vs scan number to check that it looks right
+        plt.subplot(3,1,3)
+        plt.plot(range(scans), AR_vals_cpp_equivalent[:scans], marker='o')
+        plt.title(f"Area Ratio C++ equivalent")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+        plt.show()
+        
+
+        #plot 7 trap with set rf and normal style 
+
+        plt.figure()
+        plt.subplot(2,1,1)
+        plt.plot(range(scans), AR_vals_7trap[:scans], marker='o')
+        plt.title(f"Area Ratio python 7-trap")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+        plt.subplot(2,1,2)
+        plt.plot(range(scans), AR_vals_fixed_rf_7trap[:scans], marker='o')
+        plt.title(f"Area Ratio python 7-trap fixed RF")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+        plt.show()
+
+
+        #plot 6 trap with set rf and normal style
+        plt.figure()
+        plt.subplot(2,1,1)
+        plt.plot(range(scans), AR_vals[:scans], marker='o')
+        plt.title(f"Area Ratio python 6-trap")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+        plt.subplot(2,1,2)
+        plt.plot(range(scans), set_RF_AR[:scans], marker='o')
+        plt.title(f"Area Ratio python 6-trap fixed RF")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+        plt.show()
+        '''
+
+        #plot c++, 6 trap and 6 trap smoothing together to compare
+
+        plt.figure()
+        plt.subplot(3,1,1)
+        plt.plot(range(scans), AR_vals[:scans], marker='o')
+        plt.title(f"Area Ratio python 6-trap")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+        plt.subplot(3,1,2)
+        plt.plot(range(scans), AR_vals_cpp_equivalent[:scans], marker='o')
+        plt.title(f"Area Ratio C++ equivalent")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()  
+        plt.subplot(3,1,3)
+        plt.plot(range(scans), AR_vals_smoothing_6trap[:scans], marker='o')
+        plt.title(f"Area Ratio python 6-trap smoothing")
+        #plt.xlabel("Scan Number")
+        plt.ylabel("Area Ratio")
+        plt.grid()
+        plt.show()
+
+        
+
+        '''
+        #want to export AR c++ equivalent to see if it matches up with reader code output for same raw data file
+        PM = scans * [0] # placeholder for now until we have a way to compute PM
+        RF = scans * [0] # placeholder for now until we have a way to compute
+        QF = scans * [0] # placeholder for now until we have a way to compute QF
+        save_to_excel(
+            save_folder_path=save_folder_path,
+            excel_file=processed_filename,
+            sensor_number=sensor_numbers[i],
+            raw_data_filename=raw_data_filenames[i],
+            QF=QF, # placeholder for now until we have a way to compute QF
+            AR = AR_vals_cpp_equivalent,
+            set_RF_AR=set_RF_AR,
+            PM= PM, # placeholder for now until we have a way to compute PM
+            RF= RF, # placeholder for now until we have a way to compute RF
+            scan_index= scan_index,
+            index_i= i, 
+            scans = scans
+        )
+
+
+        # Check argmax logic 
+        # check trap logic 
+    '''
+
+
+
+
+                
+                
+
+
